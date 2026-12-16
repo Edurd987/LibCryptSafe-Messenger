@@ -52,3 +52,8 @@ patch_*.py
 *.p12
 key.properties
 keystore.properties
+
+# рабочие папки scripts/build_openssl_android.sh (выкладка — в android/openssl-3.5.9)
+/out/
+/openssl-build/
+/scripts/openssl-build/
