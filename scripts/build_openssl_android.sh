@@ -58,7 +58,9 @@ PREFIXMAP="-ffile-prefix-map=$PWD=openssl-$OPENSSL_VERSION"
 COMMON="no-shared no-tests no-docs no-apps no-module $PREFIXMAP"
 if [ "$TARGET" = "android-arm64" ]; then
   : "${ANDROID_NDK_ROOT:?нужен ANDROID_NDK_ROOT}"
-  export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+  # Хост NDK: linux-x86_64 в CI, darwin-x86_64 на Mac (NDK 25 — x86_64, на Apple Silicon через Rosetta)
+  case "$(uname -s)" in Darwin) NDK_HOST=darwin-x86_64;; *) NDK_HOST=linux-x86_64;; esac
+  export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$NDK_HOST/bin:$PATH"
   ./Configure android-arm64 -D__ANDROID_API__="$ANDROID_API" $COMMON
 else
   ./Configure "$TARGET" $COMMON
