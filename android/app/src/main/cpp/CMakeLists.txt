@@ -4,8 +4,14 @@ project(cryptosafe)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
 
-# Абсолютный путь — работает на Windows/MSYS2
-set(CORE_DIR "C:/msys64/home/79384/LibCryptSafe-Messenger")
+# Корень репозитория — от расположения ЭТОГО файла (android/app/src/main/cpp -> 5 уровней вверх):
+# не зависит от машины (Windows/MSYS2, Mac, CI). Был жёсткий C:/msys64/... — сломался на Mac 17.12.2026.
+get_filename_component(CORE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../.." ABSOLUTE)
+# LCS_CORE_GUARD: неверный корень = остановка здесь, а не каскад ошибок ниже
+if(NOT EXISTS "${CORE_DIR}/LibCryptSafe/src/Cryptor.cpp")
+    message(FATAL_ERROR "CORE_DIR неверен: ${CORE_DIR} (нет LibCryptSafe/src/Cryptor.cpp)")
+endif()
+message(STATUS "CORE_DIR = ${CORE_DIR}")
 # №44: OpenSSL 3.5.9 LTS, воспроизводимая сборка в CI (scripts/build_openssl_android.sh,
 # паспорт android/openssl-3.5.9/OPENSSL_BUILD.txt). Хеш закреплён ЗДЕСЬ, отдельно от файла:
 # подмена libcrypto.a = сборка APK падает (при конфигурации и перед каждой линковкой).
