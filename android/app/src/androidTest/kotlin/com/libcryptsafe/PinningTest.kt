@@ -22,14 +22,29 @@ class PinningTest {
     @Test fun root_ye_pin_alone_valid() =
         assertNull("пин корня Root YE должен сам удерживать соединение", connect("sha256/sCkq5UWXjg+7mKu9lMhhYF5bGLsy7VI/UNW3tccdR7w="))
 
-    @Test fun intermediate_ye1_pin_alone_valid() =
-        assertNull("пин промежуточного YE1 должен сам удерживать соединение", connect("sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4="))
+    // LE чередует YE1/YE2 (YE3 — резерв): живьём проверяем НАБОР промежуточных, а не один.
+    // Красный = LE выдал промежуточный вне набора -> пора обновлять пины.
+    private fun connectAny(vararg pins: String): Throwable? = try {
+        val b = okhttp3.CertificatePinner.Builder(); pins.forEach { b.add(host, it) }
+        okhttp3.OkHttpClient.Builder().certificatePinner(b.build()).build()
+            .newCall(okhttp3.Request.Builder().url("https://$host/").build()).execute().close()
+        null
+    } catch (e: Throwable) { e }
+
+    @Test fun intermediate_set_holds_connection() =
+        assertNull("текущий промежуточный LE не входит в {YE1, YE2, YE3}", connectAny(
+            "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
+            "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=",
+            "sha256/ppiiCCS+BOR6GjPE+kiHMb6SAR8jox6QDiyibJwqz84="))
 
     // Пины верны — но использует ли их НАСТОЯЩИЙ клиент приложения (Activity + сервис)?
     @Test fun app_client_enforces_pins() {
         val p = com.libcryptsafe.util.PinnedHttp.client.certificatePinner
         assertNotSame("клиент приложения работает БЕЗ пиннинга", okhttp3.CertificatePinner.DEFAULT, p)
-        assertEquals("ожидаем 3 пина (leaf, YE1, Root YE)", 3, p.pins.size)
+        assertEquals("ожидаем 5 пинов (Root YE, YE1, YE2, YE3, Root X2)", 5, p.pins.size)
+        val h = p.pins.map { it.hash.base64() }.toSet()
+        assertTrue("нет пина ISRG Root X2", "diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=" in h)
+        assertFalse("остался устаревший leaf-пин", "khIJt119KS3MHja5jvJhrYarWJUv+0WchZoq+Cz8S6I=" in h)
     }
 
     // Вшитый якорь (res/raw/root_ye) — действительно Root YE: его ключ = пин sCkq.

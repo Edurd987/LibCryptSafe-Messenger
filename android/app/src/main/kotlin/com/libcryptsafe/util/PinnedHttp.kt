@@ -25,12 +25,15 @@ private class SmallSendBufferSocketFactory : javax.net.SocketFactory() {
 
 object PinnedHttp {
     private val pinner = okhttp3.CertificatePinner.Builder()
-        // YE1 intermediate — переживает обновление leaf
-        .add("cryptsafe-relay.duckdns.org", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
-        // ISRG Root YE — резерв на случай ротации intermediate
+        // ISRG Root YE — основной: покрывает YE1, YE2, YE3
         .add("cryptsafe-relay.duckdns.org", "sha256/sCkq5UWXjg+7mKu9lMhhYF5bGLsy7VI/UNW3tccdR7w=")
-        // текущий leaf — переходный, можно убрать позже
-        .add("cryptsafe-relay.duckdns.org", "sha256/khIJt119KS3MHja5jvJhrYarWJUv+0WchZoq+Cz8S6I=")
+        // Промежуточные Root YE. LE чередует YE1/YE2 (13.12.2026 сменил YE1 -> YE2), YE3 — резерв без предупреждения
+        .add("cryptsafe-relay.duckdns.org", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")  // YE1
+        .add("cryptsafe-relay.duckdns.org", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")  // YE2
+        .add("cryptsafe-relay.duckdns.org", "sha256/ppiiCCS+BOR6GjPE+kiHMb6SAR8jox6QDiyibJwqz84=")  // YE3
+        // ISRG Root X2 — страховка: если LE вернёт ECDSA-выпуск через старую иерархию (E7..)
+        .add("cryptsafe-relay.duckdns.org", "sha256/diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=")
+        // leaf НЕ пиним: новый ключ при каждом продлении = мина (30.08.2026)
         .build()
 
     val client: okhttp3.OkHttpClient by lazy {
