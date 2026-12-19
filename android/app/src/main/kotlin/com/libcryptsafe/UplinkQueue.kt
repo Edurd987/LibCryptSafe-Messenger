@@ -19,15 +19,25 @@ interface UplinkStore {
 
 class UplinkQueue(
     private val store: UplinkStore,
+    private val max: Int = 500,                    // было UNACKED_MAX в NetworkManager
+    private val ttlMs: Long = 72L * 3600_000,      // 72 ч: переживает отключение сети на выходные
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val mem = LinkedHashMap<String, UplinkEntry>()
 
     /** persist=false — медиа-кадры: только память (решение 07.09: медиа не оставляет следов на диске). */
-    @Synchronized fun add(cid: String, out: String, peer: String?, tag: String?, persist: Boolean) {
+    @Synchronized fun add(cid: String, out: String, peer: String?, tag: String?, persist: Boolean): List<UplinkEntry> {
+        // переполнение: вытесняем самое старое, но НЕ молча — возвращаем вызывающему для FAILED
+        val dropped = ArrayList<UplinkEntry>()
+        while (mem.size >= max && cid !in mem) {
+            val d = mem.remove(mem.keys.first())!!
+            if (d.persisted) store.delete(d.cid)
+            dropped += d
+        }
         val e = UplinkEntry(cid, out, peer, tag, now(), persisted = persist)
         if (persist) store.insert(e)   // сначала диск: смерть процесса между шагами не теряет запись
         mem[cid] = e
+        return dropped
     }
 
     /** relay_rcvd: снять запись. Возвращает её и признак «остались кадры с тем же tag». */
@@ -44,6 +54,14 @@ class UplinkQueue(
     /** Запуск приложения: поднять очередь из хранилища. */
     @Synchronized fun restore() {
         store.loadAll().forEach { e -> if (e.cid !in mem) mem[e.cid] = e.copy(persisted = true) }
+    }
+
+    /** TTL: снять просроченные (для FAILED). */
+    @Synchronized fun expire(): List<UplinkEntry> {
+        val cut = now() - ttlMs
+        val old = mem.values.filter { it.createdAt < cut }
+        old.forEach { mem.remove(it.cid); if (it.persisted) store.delete(it.cid) }
+        return old
     }
 
     @Synchronized fun size() = mem.size

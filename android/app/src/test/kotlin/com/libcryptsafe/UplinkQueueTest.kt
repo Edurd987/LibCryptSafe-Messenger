@@ -51,4 +51,25 @@ class UplinkQueueTest {
         assertTrue("остался второй кадр той же передачи", q1.ack("m1").second)
         assertFalse("кадров больше нет", q1.ack("m2").second)
     }
+
+    private fun qm(s: UplinkStore, max: Int, ttl: Long = 1_000_000L) = UplinkQueue(s, max, ttl) { t++ }
+
+    @Test fun overflow_reports_dropped_not_silent() {
+        val s = MemStore(); val q1 = qm(s, max = 3)
+        (1..3).forEach { q1.add("c$it", "OUT-$it", "P", "n$it", persist = true) }
+        val dropped = q1.add("c4", "OUT-4", "P", "n4", persist = true)
+        assertEquals("вытесненное должно вернуться (для FAILED), а не пропасть", listOf("c1"), dropped.map { it.cid })
+        assertEquals(3, q1.size())
+        assertFalse("вытесненное не должно остаться на диске", "c1" in s.rows)
+    }
+
+    @Test fun ttl_expires_old_entries() {
+        val s = MemStore(); val q1 = qm(s, max = 10, ttl = 100)
+        q1.add("old", "OUT-old", "P", "n0", persist = true)
+        t += 500                                   // прошло больше TTL
+        q1.add("new", "OUT-new", "P", "n1", persist = true)
+        assertEquals(listOf("old"), q1.expire().map { it.cid })
+        assertEquals(listOf("OUT-new"), q1.pendingOuts())
+        assertFalse("просроченное удаляется с диска", "old" in s.rows)
+    }
 }
