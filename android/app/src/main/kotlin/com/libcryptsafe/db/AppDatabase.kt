@@ -11,8 +11,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
-    entities = [MessageEntity::class, ContactEntity::class, PrekeyEntity::class, SessionEntity::class, ChannelEntity::class, PostEntity::class, MediaEntity::class, SeenNonceEntity::class, BlockedEntity::class],
-    version = 11, exportSchema = false)
+    entities = [MessageEntity::class, ContactEntity::class, PrekeyEntity::class, SessionEntity::class, ChannelEntity::class, PostEntity::class, MediaEntity::class, SeenNonceEntity::class, BlockedEntity::class, OutboxPendingEntity::class],
+    version = 12, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun contactDao(): ContactDao
@@ -23,6 +23,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun mediaDao(): MediaDao
     abstract fun seenNonceDao(): SeenNonceDao
     abstract fun blockedDao(): BlockedDao
+    abstract fun outboxDao(): OutboxPendingDao
 
     companion object {
         @Volatile
@@ -105,6 +106,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE messages ADD COLUMN fromStranger INTEGER NOT NULL DEFAULT 0")
             }
         }
+        // 11 -> 12: очередь исходящих до relay_rcvd (№63а). Схема — ровно как у Room для OutboxPendingEntity, без DEFAULT.
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `outbox_pending` (`cid` TEXT NOT NULL, `out` TEXT NOT NULL, `peerId` TEXT, `tag` TEXT, `createdAt` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, PRIMARY KEY(`cid`))")
+            }
+        }
         private val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `blocked_peers` (`peerId` TEXT NOT NULL, `blockedAt` INTEGER NOT NULL, PRIMARY KEY(`peerId`))")
@@ -174,7 +181,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DB_NAME
                 ).openHelperFactory(factory)
-                      .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)  // путь B: данные сохраняются
+                      .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)  // путь B: данные сохраняются
                       .build()
 
                 val instance = try {
