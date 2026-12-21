@@ -51,9 +51,17 @@ class UplinkQueue(
     /** onOpen: что переотправить, в исходном порядке. */
     @Synchronized fun pendingOuts(): List<String> = mem.values.map { it.out }
 
-    /** Запуск приложения: поднять очередь из хранилища. */
+    /** Поднять очередь из хранилища (зовётся из onOpen — фоновый поток).
+     *  Чего нет в памяти — записи прошлого запуска, они СТАРШЕ всего в памяти: ставим вперёд.
+     *  Что уже в памяти (текст, отправленный до onOpen) — не дублируем, порядок памяти сохраняем.
+     *  Повторный вызов ничего не меняет. */
     @Synchronized fun restore() {
-        store.loadAll().forEach { e -> if (e.cid !in mem) mem[e.cid] = e.copy(persisted = true) }
+        val old = store.loadAll().filter { it.cid !in mem }.map { it.copy(persisted = true) }
+        if (old.isEmpty()) return
+        val cur = LinkedHashMap(mem)
+        mem.clear()
+        old.forEach { mem[it.cid] = it }
+        mem.putAll(cur)
     }
 
     /** TTL: снять просроченные (для FAILED). */

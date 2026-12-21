@@ -72,4 +72,18 @@ class UplinkQueueTest {
         assertEquals(listOf("OUT-new"), q1.pendingOuts())
         assertFalse("просроченное удаляется с диска", "old" in s.rows)
     }
+
+    @Test fun restore_after_add_keeps_old_first_no_dup() {
+        val st = MemStore()
+        val prev = UplinkQueue(st, now = { 100L })          // прошлый запуск
+        prev.add("A", "oA", null, null, true); prev.add("B", "oB", null, null, true)
+        val q = UplinkQueue(st, now = { 200L })             // новый запуск, сокет ещё не открыт
+        q.add("C", "oC", null, null, true)                  // текст до onOpen: и в базе, и в памяти
+        q.add("M", "oM", null, "t", false)                  // медиа до onOpen: только память
+        q.restore()
+        assertEquals(listOf("oA", "oB", "oC", "oM"), q.pendingOuts())
+        q.restore()                                         // повтор не меняет ничего
+        assertEquals(listOf("oA", "oB", "oC", "oM"), q.pendingOuts())
+        assertEquals(4, q.size())
+    }
 }
