@@ -97,7 +97,14 @@ class MessengerService : Service() {
             dispatchIncoming(contact, com.libcryptsafe.util.IncomingNotifier.isUserMessage(content)) { it.onInitialHandshakeReceived(peerId, content) }
         }
         override fun onChannelPosts(channelId: String, posts: List<IncomingPost>) = dispatch { it.onChannelPosts(channelId, posts) }
-        override fun onRelayAccepted(peerId: String, tag: String) = dispatch { it.onRelayAccepted(peerId, tag) }
+        // №63а: статус в БД пишет СЕРВИС. pending живёт в памяти: без Activity смерть процесса теряла галочку навсегда.
+        override fun onRelayAccepted(peerId: String, tag: String) {
+            com.libcryptsafe.util.DbSerial.submit {
+                val rows = com.libcryptsafe.db.AppDatabase.getInstance(applicationContext).messageDao().markRelayAcceptedByNonce(peerId, tag)
+                com.libcryptsafe.util.SafeLogger.i("RELAY_OK") { "service rows=$rows" }
+            }
+            dispatch { it.onRelayAccepted(peerId, tag) }   // Activity: пузырь на экране
+        }
     }
 
     // Чёрный список: единая точка для ВСЕГО входящего (с Activity и без, уведомление тоже).

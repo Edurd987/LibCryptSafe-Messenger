@@ -2134,7 +2134,7 @@ class MainActivity : AppCompatActivity(), MessengerEventHandler, GameCallback {
                     val envelope = JSONObject().apply {
                         put("type", "msg"); put("to", targetId); put("payload", payloadB64)
                     }.toString()
-                    networkManager?.sendJson(envelope, msgNonce)
+                    networkManager?.sendJson(envelope, msgNonce, persist = true)   // №63а: текст переживает перезапуск
                     SafeLogger.d("X3DH_SEND") { "CHAT_ENCRYPTED -> $targetId" }
                 } else {
                     runOnUiThread { addMessage("ошибка шифрования", isOwn = false) }

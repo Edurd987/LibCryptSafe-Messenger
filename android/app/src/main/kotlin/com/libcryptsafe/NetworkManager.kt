@@ -179,11 +179,8 @@ class NetworkManager(
                         SafeLogger.i("AUTH") { json.getString("type") }; return
                     }
                     if (json.getString("type") == "relay_rcvd") {
-                        val (u, more) = synchronized(unacked) {
-                            val r = unacked.remove(json.optString("cid")); val t = r?.tag
-                            // медиа: один tag на все кадры передачи -> галочка только когда релей принял ПОСЛЕДНИЙ
-                            r to (t != null && unacked.values.any { it.tag == t })
-                        }
+                        // медиа: один tag на все кадры передачи -> галочка только когда релей принял ПОСЛЕДНИЙ
+                        val (u, more) = uplink.ack(json.optString("cid"))
                         val uTag = u?.tag; val uPeer = u?.peer
                         if (uTag != null && uPeer != null && !more) handler.onRelayAccepted(uPeer, uTag)
                         return
@@ -267,26 +264,25 @@ class NetworkManager(
     // UPLINK-ACK: 'msg' хранится до relay_rcvd. Мёртвый, но ещё не обнаруженный сокет
     // (до ~40с) принимает send()=true и теряет данные — такие переотправляются в onOpen.
     // tag (nonce сообщения) и адресат — только для статуса в UI; в сеть уходит out как был.
-    private class Unacked(val out: String, val peer: String?, val tag: String?)
-    private val unacked = java.util.LinkedHashMap<String, Unacked>()
-    private val UNACKED_MAX = 500
+    // №63а: очередь до relay_rcvd. Текст (persist=true) переживает перезапуск: Room, открывается ЛЕНИВО
+    // (конструктор может быть на главном потоке; первое обращение к БД — всегда с фона).
+    private val uplink = UplinkQueue(RoomUplinkStore { com.libcryptsafe.db.AppDatabase.getInstance(appContext).outboxDao() })
+    @Volatile private var uplinkRestored = false
     private val outbox = java.util.ArrayDeque<String>()
     private val OUTBOX_MAX = 500
-    fun sendJson(json: String, tag: String? = null) {
+    fun sendJson(json: String, tag: String? = null, persist: Boolean = false) {   // persist: только текст (решение 07.09)
         try {
             val o = JSONObject(json)
             if (o.optString("type") == "msg") {
                 val cid = o.optString("cid").ifEmpty { java.util.UUID.randomUUID().toString().replace("-", "").take(16) }
                 o.put("cid", cid); val out = o.toString()
-                synchronized(unacked) {
-                    if (unacked.size >= UNACKED_MAX) unacked.remove(unacked.keys.first())
-                    unacked[cid] = Unacked(out, o.optString("to").ifEmpty { null }, tag)
-                }
+                val dropped = uplink.add(cid, out, o.optString("to").ifEmpty { null }, tag, persist)
+                if (dropped.isNotEmpty()) SafeLogger.i("UPLINK") { "overflow: вытеснено ${dropped.size} (FAILED — шаг 5)" }
                 val w = webSocket
                 if (w != null && isConnected) w.send(out)   // не подтвердят — повторим в onOpen
                 return
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) { SafeLogger.i("UPLINK") { "sendJson: ${e.javaClass.simpleName}" } }   // не молча
         val ws = webSocket
         if (ws != null && isConnected && ws.send(json)) return
         val size = synchronized(outbox) {
@@ -296,7 +292,12 @@ class NetworkManager(
         SafeLogger.i("OUTBOX") { "queued, size=$size" }
     }
     private fun resendUnacked(ws: WebSocket) {
-        val list = synchronized(unacked) { unacked.values.map { it.out } }
+        // onOpen = фоновый поток OkHttp: здесь Room разрешён. restore — один раз; упал -> повтор при следующем onOpen.
+        if (!uplinkRestored) try { uplink.restore(); uplinkRestored = true }
+            catch (e: Exception) { SafeLogger.i("UPLINK") { "restore failed: ${e.javaClass.simpleName}" } }
+        val expired = uplink.expire()
+        if (expired.isNotEmpty()) SafeLogger.i("UPLINK") { "TTL: снято ${expired.size} (FAILED — шаг 5)" }
+        val list = uplink.pendingOuts()
         list.forEach { ws.send(it) }
         if (list.isNotEmpty()) SafeLogger.i("UPLINK") { "resent ${list.size} unacked" }
     }
