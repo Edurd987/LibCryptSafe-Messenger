@@ -98,7 +98,9 @@ object SessionManager {
     // Результат приёма: текст + peerId, вычисленный КРИПТОГРАФИЧЕСКИ из ik_sign_a
     data class DecryptedMessage(val content: ByteArray?, val peerId: String)
 
-    suspend fun handleInitialMessage(context: Context, msg: JSONObject): DecryptedMessage {
+    // plan: по (peerId, текст) возвращает запись текста, она выполнится в ОДНОЙ транзакции с ключами (№63в, 7б).
+    suspend fun handleInitialMessage(context: Context, msg: JSONObject,
+                                     plan: ((String, String) -> (suspend () -> Unit)?)? = null): DecryptedMessage {
         val dao = AppDatabase.getInstance(context).prekeyDao()
 
         val ikA = unb64(msg.getString("ik_a"))
@@ -146,16 +148,18 @@ object SessionManager {
 
         // №34: auth_sig помечаем «виденным» ТОЛЬКО после успешной расшифровки — мусор и
         // подпорченные копии (cipher вне подписи) не оседают в базе и не «сжигают» настоящий пакет.
-        if (authSigId.isNotEmpty() &&
-            !AppDatabase.getInstance(context).seenNonceDao().markSeen(peerId, "x3dh:" + authSigId)) {
+        // №63в (7б): отметка, удаление OPK_priv (Forward Secrecy, Развилка 6), сессия под peerId и текст — одной транзакцией.
+        // План строим ДО неё: проверка контакта читает БД под своим замком.
+        val store = plan?.invoke(peerId, String(plain, Charsets.UTF_8))
+        val fresh = try {
+            com.libcryptsafe.X3dhCommit.commit(AppDatabase.getInstance(context),
+                SessionEntity(peerId, kEnc, r[1], System.currentTimeMillis()), authSigId, opkId, store)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+        catch (e: Exception) { throw android.database.SQLException("X3DH commit", e) }   // откат: relay_ack не уйдёт, будет повтор
+        if (!fresh) {
             SafeLogger.w("SESSION") { "INITIAL_HANDSHAKE повтор после расшифровки — отклонено" }
             return DecryptedMessage(null, "")
         }
-        // УСПЕХ -> удаляем OPK_priv (Forward Secrecy, Развилка 6)
-        opkId?.let { dao.deleteOpkById(it) }
-        // сохраняем сессию под peerId (= stableId Алисы из её ik_sign)
-        AppDatabase.getInstance(context).sessionDao().upsert(
-            SessionEntity(peerId, kEnc, r[1], System.currentTimeMillis()))
         SafeLogger.d("SESSION") { "сессия установлена с $peerId" }
 
         return DecryptedMessage(plain, peerId)

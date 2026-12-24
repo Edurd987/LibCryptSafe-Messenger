@@ -206,12 +206,16 @@ class NetworkManager(
                             if (inner.optString("type") == "INITIAL_HANDSHAKE") {
                                 ordered.submit {
                                     if (alreadyDone()) { relayAck(); return@submit }   // повтор пришёл, пока первый ждал очереди
-                                    val result = try { SessionManager.handleInitialMessage(appContext, inner) }
+                                    var textPlan: TextPlan? = null   // №63в (7б): текст пишется в транзакции с ключами
+                                    val result = try { SessionManager.handleInitialMessage(appContext, inner) { p, c ->
+                                            handler.planText(p, c).also { textPlan = it }?.store } }
                                         catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
                                         catch (e: android.database.SQLException) { throw e }   // сбой БД — не «битое»: без ack
                                         catch (t: Throwable) { SafeLogger.w("X3DH_RECV") { "битый INITIAL_HANDSHAKE: ${t.javaClass.simpleName}" }; null }
                                     if (result?.content != null) {
-                                        handler.onInitialHandshakeReceived(
+                                        val done = textPlan
+                                        if (done != null) done.after()
+                                        else handler.onInitialHandshakeReceived(
                                             result.peerId, String(result.content, Charsets.UTF_8))
                                     } else {
                                         handler.onSystemMessage(SysMsg.DECRYPT_ERROR)

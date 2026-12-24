@@ -69,30 +69,36 @@ class MessengerService : Service() {
     // №63в: текст чата пишет СЕРВИС — на диск до relay_ack и ✓✓, экран не нужен. true = кадр обработан здесь.
     // Зовётся с IO-потока входящих: runBlocking держит порядок. Исключение -> relay_ack не уйдёт, релей повторит.
     private fun storeText(peerId: String, contact: Boolean, raw: String): Boolean {
-        if (!com.libcryptsafe.util.InitialContent.isChatV1(raw)) return false
+        val p = textPlan(peerId, contact, raw) ?: return false
+        kotlinx.coroutines.runBlocking { p.store() }
+        p.after()
+        return true
+    }
+
+    private fun textPlan(peerId: String, contact: Boolean, raw: String): TextPlan? {
+        if (!com.libcryptsafe.util.InitialContent.isChatV1(raw)) return null
         val j = org.json.JSONObject(raw)
-        if (j.optString("type").isNotEmpty() || j.optString("a").isNotEmpty()) return false   // игры, медиа, квитанции
+        if (j.optString("type").isNotEmpty() || j.optString("a").isNotEmpty()) return null   // игры, медиа, квитанции
         val ts = j.optLong("ts", 0L)
         if (ts > 0 && System.currentTimeMillis() - ts > com.libcryptsafe.util.ReplayWindow.MAX_AGE_MS) {
             com.libcryptsafe.util.SafeLogger.i("REPLAY") { "stale chat ts — отклонено" }
-            return true
+            return TextPlan({}, {})
         }
         val n = j.optString("n"); val text = j.optString("t")
         val db = com.libcryptsafe.db.AppDatabase.getInstance(applicationContext)
-        kotlinx.coroutines.runBlocking {
-            val r = InboundStore(db) { contact }.storeChat(peerId, n, text)
+        var r = InboundStore.Result(-1L, false)
+        return TextPlan(store = { r = InboundStore(db) { contact }.storeChat(peerId, n, text) }, after = {
             com.libcryptsafe.util.SafeLogger.i("INBOX") { "service stored=${r.msgId > 0} ack=${r.ack}" }
             if (r.msgId > 0) dispatchIncoming(contact, true) { it.onTextStored(peerId, r.msgId, text, contact) }
             if (r.ack) {
                 val body = org.json.JSONObject().put("v", 1).put("a", n).toString()
-                val pkt = SessionManager.encryptMessage(applicationContext, peerId, body)
+                val pkt = kotlinx.coroutines.runBlocking { SessionManager.encryptMessage(applicationContext, peerId, body) }
                 if (pkt != null) networkManager?.sendJson(org.json.JSONObject()
                     .put("type", "msg").put("to", peerId)
                     .put("payload", android.util.Base64.encodeToString(pkt.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
                     .toString())
             }
-        }
-        return true
+        })
     }
 
     private val proxy = object : MessengerEventHandler {
@@ -119,6 +125,13 @@ class MessengerService : Service() {
             }
             if (storeText(peerId, contact, rawDecrypted)) return
             dispatchIncoming(contact, com.libcryptsafe.util.IncomingNotifier.isUserMessage(rawDecrypted)) { it.onChatReceived(peerId, rawDecrypted) }
+        }
+        // №63в (7б): те же фильтры, что ниже; заблокированный и лишнее — «обработано», писать нечего.
+        override fun planText(peerId: String, content: String): TextPlan? {
+            if (blocked(peerId)) return TextPlan({}, {})
+            val contact = isContact(peerId)
+            if (StrangerPolicy.dropInService(contact, content)) return TextPlan({}, {})
+            return textPlan(peerId, contact, content)
         }
         override fun onInitialHandshakeReceived(peerId: String, content: String) {
             if (blocked(peerId)) return

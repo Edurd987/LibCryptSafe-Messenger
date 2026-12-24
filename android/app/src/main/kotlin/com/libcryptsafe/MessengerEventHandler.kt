@@ -15,7 +15,12 @@ interface MessengerEventHandler {
     fun onRelayAccepted(peerId: String, tag: String) {}
     // №63в: входящий текст УЖЕ в БД (msgId). Экрану — только нарисовать.
     fun onTextStored(peerId: String, msgId: Long, text: String, contact: Boolean) {}
+    // №63в (7б): как записать текст первого сообщения. null — не чат v1, идёт прежним путём.
+    fun planText(peerId: String, content: String): TextPlan? = null
 }
+
+// store — запись в БД (может идти внутри чужой транзакции); after — экран и ✓✓, только ПОСЛЕ её фиксации.
+class TextPlan(val store: suspend () -> Unit, val after: () -> Unit)
 
 // Ключи системных сообщений (строковые ресурсы разрешает получатель — у него Context UI)
 object SysMsg {
