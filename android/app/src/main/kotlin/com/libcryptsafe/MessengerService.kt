@@ -66,6 +66,35 @@ class MessengerService : Service() {
         if (notify) com.libcryptsafe.util.IncomingNotifier.post(applicationContext)
     }
 
+    // №63в: текст чата пишет СЕРВИС — на диск до relay_ack и ✓✓, экран не нужен. true = кадр обработан здесь.
+    // Зовётся с IO-потока входящих: runBlocking держит порядок. Исключение -> relay_ack не уйдёт, релей повторит.
+    private fun storeText(peerId: String, contact: Boolean, raw: String): Boolean {
+        if (!com.libcryptsafe.util.InitialContent.isChatV1(raw)) return false
+        val j = org.json.JSONObject(raw)
+        if (j.optString("type").isNotEmpty() || j.optString("a").isNotEmpty()) return false   // игры, медиа, квитанции
+        val ts = j.optLong("ts", 0L)
+        if (ts > 0 && System.currentTimeMillis() - ts > com.libcryptsafe.util.ReplayWindow.MAX_AGE_MS) {
+            com.libcryptsafe.util.SafeLogger.i("REPLAY") { "stale chat ts — отклонено" }
+            return true
+        }
+        val n = j.optString("n"); val text = j.optString("t")
+        val db = com.libcryptsafe.db.AppDatabase.getInstance(applicationContext)
+        kotlinx.coroutines.runBlocking {
+            val r = InboundStore(db) { contact }.storeChat(peerId, n, text)
+            com.libcryptsafe.util.SafeLogger.i("INBOX") { "service stored=${r.msgId > 0} ack=${r.ack}" }
+            if (r.msgId > 0) dispatchIncoming(contact, true) { it.onTextStored(peerId, r.msgId, text, contact) }
+            if (r.ack) {
+                val body = org.json.JSONObject().put("v", 1).put("a", n).toString()
+                val pkt = SessionManager.encryptMessage(applicationContext, peerId, body)
+                if (pkt != null) networkManager?.sendJson(org.json.JSONObject()
+                    .put("type", "msg").put("to", peerId)
+                    .put("payload", android.util.Base64.encodeToString(pkt.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
+                    .toString())
+            }
+        }
+        return true
+    }
+
     private val proxy = object : MessengerEventHandler {
         override fun onStatusChanged(connected: Boolean, reconnects: Int) {
             lastConnected = connected; lastReconnects = reconnects
@@ -88,6 +117,7 @@ class MessengerService : Service() {
                 com.libcryptsafe.util.SafeLogger.w("REPLAY") { "повтор медиа от …${peerId.takeLast(4)} — выброшен" }
                 return
             }
+            if (storeText(peerId, contact, rawDecrypted)) return
             dispatchIncoming(contact, com.libcryptsafe.util.IncomingNotifier.isUserMessage(rawDecrypted)) { it.onChatReceived(peerId, rawDecrypted) }
         }
         override fun onInitialHandshakeReceived(peerId: String, content: String) {

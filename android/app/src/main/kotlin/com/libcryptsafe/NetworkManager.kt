@@ -186,22 +186,29 @@ class NetworkManager(
                         return
                     }
                     if (json.getString("type") == "msg") {
-                        // RELAY-ACK: подтверждаем доставку relay сразу (транспорт), до расшифровки.
+                        // №63в: relay_ack — ПОСЛЕ обработки (текст уже в БД). Сбой записи -> без ack, релей пришлёт снова.
+                        // Битое и ненужное подтверждаем: иначе релей слал бы его 7 дней.
                         val qid = json.optLong("qid", -1L)
-                        if (qid > 0) {
+                        fun relayAck() {
+                            if (qid <= 0) return
+                            synchronized(seenQids) { seenQids.add(qid) }
                             ws.send(JSONObject().put("type", "relay_ack").put("qid", qid).toString())
-                            if (!seenQids.add(qid)) return   // повтор — уже обработан
                         }
+                        fun alreadyDone() = qid > 0 && synchronized(seenQids) { qid in seenQids }
+                        if (alreadyDone()) { relayAck(); return }
                         val payloadB64 = json.optString("payload", "")
-                        if (payloadB64.isEmpty()) return
-                        val cipherBytes = Base64.decode(payloadB64, Base64.NO_WRAP)
-                        if (cipherBytes.size > 64 * 1024) return   // DoS-лимит
+                        if (payloadB64.isEmpty()) { relayAck(); return }
+                        val cipherBytes = try { Base64.decode(payloadB64, Base64.NO_WRAP) }
+                            catch (_: IllegalArgumentException) { relayAck(); return }
+                        if (cipherBytes.size > 64 * 1024) { relayAck(); return }   // DoS-лимит
                         try {
                             val inner = JSONObject(String(cipherBytes, Charsets.UTF_8))
                             if (inner.optString("type") == "INITIAL_HANDSHAKE") {
                                 ordered.submit {
+                                    if (alreadyDone()) { relayAck(); return@submit }   // повтор пришёл, пока первый ждал очереди
                                     val result = try { SessionManager.handleInitialMessage(appContext, inner) }
                                         catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+                                        catch (e: android.database.SQLException) { throw e }   // сбой БД — не «битое»: без ack
                                         catch (t: Throwable) { SafeLogger.w("X3DH_RECV") { "битый INITIAL_HANDSHAKE: ${t.javaClass.simpleName}" }; null }
                                     if (result?.content != null) {
                                         handler.onInitialHandshakeReceived(
@@ -209,14 +216,17 @@ class NetworkManager(
                                     } else {
                                         handler.onSystemMessage(SysMsg.DECRYPT_ERROR)
                                     }
+                                    relayAck()
                                 }
                                 return
                             }
                             if (inner.optString("type") == "CHAT_ENCRYPTED") {
                                 val cipherStr = inner.optString("cipher", "")
                                 ordered.submit {
+                                    if (alreadyDone()) { relayAck(); return@submit }
                                     val result = try { SessionManager.decryptAnySession(appContext, cipherStr) }
                                         catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+                                        catch (e: android.database.SQLException) { throw e }
                                         catch (t: Throwable) { SafeLogger.w("CHAT_RECV") { "битый CHAT_ENCRYPTED: ${t.javaClass.simpleName}" }; null }
                                     if (result?.content != null) {
                                         handler.onChatReceived(
@@ -224,10 +234,12 @@ class NetworkManager(
                                     } else {
                                         handler.onSystemMessage(SysMsg.DECRYPT_ERROR)
                                     }
+                                    relayAck()   // исключение выше сюда не дойдёт
                                 }
                                 return
                             }
                         } catch (_: Exception) { /* не наш JSON */ }
+                        relayAck()   // неизвестный кадр: повтор не поможет
                     }
                 } catch (t: Throwable) { /* №43: битый кадр -> игнор, не падение */ }
             }

@@ -172,6 +172,21 @@ class MainActivity : AppCompatActivity(), MessengerEventHandler, GameCallback {
     override fun onPeerIdResolved(peerId: String) {
         // №38: адресата меняет ТОЛЬКО пользователь (нажатие на контакт). Сеть - никогда.
     }
+    // №63в: сколько входящих записано с момента старта экрана; только главный поток. Нужно loadHistory.
+    private var storedSeq = 0L
+
+    // №63в: текст уже в БД — только рисуем. Историю мог успеть нарисовать loadHistory: второй раз не рисуем.
+    override fun onTextStored(peerId: String, msgId: Long, text: String, contact: Boolean) {
+        runOnUiThread {
+            if (currentPeerId == "UNKNOWN" && ContactSet.isKnown(peerId)) { currentPeerId = peerId; saveLastPeerId(peerId) }
+            storedSeq++
+            val drawn = (0 until containerMessages.childCount).any { i ->
+                val v = containerMessages.getChildAt(i); v is TextView && v.tag == msgId }
+            if (!drawn) addMessage(text, isOwn = false, persist = false, peerId = peerId, msgId = msgId)
+            if (shouldNotify(contact)) notifyIncoming()
+        }
+    }
+
     override fun onChatReceived(peerId: String, rawDecrypted: String) {
         runOnUiThread {
             // Активный чат меняем ТОЛЬКО если он ещё не выбран (первый контакт).
@@ -2280,7 +2295,12 @@ class MainActivity : AppCompatActivity(), MessengerEventHandler, GameCallback {
         }
         val peer = currentPeerId
         lifecycleScope.launch {
-            val history = withContext(Dispatchers.IO) { db.messageDao().getMessagesForPeerOnce(peer) }
+            // №63в: пока читали БД, могло прийти новое — перечитываем, иначе очистка ниже сотрёт его пузырь.
+            var history: List<MessageEntity>
+            do {
+                val seq = storedSeq
+                history = withContext(Dispatchers.IO) { db.messageDao().getMessagesForPeerOnce(peer) }
+            } while (seq != storedSeq)
             nonceToViewMap.clear()
             containerMessages.removeAllViews()   // очистить перед загрузкой диалога
             for (m in history) {

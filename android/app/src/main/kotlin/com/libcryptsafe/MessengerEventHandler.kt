@@ -13,6 +13,8 @@ interface MessengerEventHandler {
     fun onChannelPosts(channelId: String, posts: List<IncomingPost>)
     // Релей принял исходящее (relay_rcvd). peerId — адресат, tag — nonce сообщения.
     fun onRelayAccepted(peerId: String, tag: String) {}
+    // №63в: входящий текст УЖЕ в БД (msgId). Экрану — только нарисовать.
+    fun onTextStored(peerId: String, msgId: Long, text: String, contact: Boolean) {}
 }
 
 // Ключи системных сообщений (строковые ресурсы разрешает получатель — у него Context UI)
