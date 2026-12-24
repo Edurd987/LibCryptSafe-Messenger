@@ -34,6 +34,9 @@ class NetworkManager(
 ) {
     private var webSocket: WebSocket? = null
     var isConnected = false; private set
+    // №55: сокет, на котором релей подтвердил вход (auth_ok). До входа релей отбрасывает msg и prekeys_request,
+    // поэтому всё исходящее ждёт в очередях. Ссылка на сокет, а не флаг: вход на старом не действует на новом.
+    @Volatile private var authedWs: WebSocket? = null
     var handshakeDone = false; private set
     var reconnectAttempts = 0; private set
     private var intentionallyClosed = false
@@ -54,6 +57,7 @@ class NetworkManager(
 
     fun connect() {
         intentionallyClosed = false
+        authedWs = null
         webSocket?.cancel()
         webSocket = null
         val request = Request.Builder().url(serverUrl).build()
@@ -67,9 +71,7 @@ class NetworkManager(
                 handler.onStatusChanged(true, reconnectAttempts)
                 handler.onSystemMessage(SysMsg.CONNECTED)
                 // №38: свой legacy-ключ 'pubkey' больше НЕ шлём (relay его не рассылает; X3DH - через prekeys).
-                flushOutbox(ws)   // после регистрации — накопленное офлайн
-                resendUnacked(ws) // неподтверждённые relay'ем (мёртвый сокет до обнаружения)
-                recoverUnsent()   // №63г: зависшие PENDING, которых нет в очереди
+                // №55: накопленное уходит не здесь, а после auth_ok
                 // X3DH: публикуем связку prekeys (публичные части)
                 scope.launch {
                     try {
@@ -182,9 +184,15 @@ class NetworkManager(
                         }
                         return
                     }
-                    if (json.getString("type") == "auth_ok" || json.getString("type") == "auth_fail") {
-                        SafeLogger.i("AUTH") { json.getString("type") }; return
+                    if (json.getString("type") == "auth_ok") {
+                        SafeLogger.i("AUTH") { "auth_ok" }
+                        authedWs = ws     // СНАЧАЛА отметка, потом снимок очередей: добавленное между ними не потеряется
+                        flushOutbox(ws)   // накопленное офлайн
+                        resendUnacked(ws) // неподтверждённые relay'ем (мёртвый сокет до обнаружения)
+                        recoverUnsent()   // №63г: зависшие PENDING, которых нет в очереди
+                        return
                     }
+                    if (json.getString("type") == "auth_fail") { SafeLogger.i("AUTH") { "auth_fail" }; return }
                     if (json.getString("type") == "relay_rcvd") {
                         // медиа: один tag на все кадры передачи -> галочка только когда релей принял ПОСЛЕДНИЙ
                         val (u, more) = uplink.ack(json.optString("cid"))
@@ -256,6 +264,7 @@ class NetworkManager(
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (authedWs === ws) authedWs = null
                 isConnected = false
                 handshakeDone = false
                 SafeLogger.w("NET_DIAG") { "onFailure: ${t.javaClass.simpleName}: ${t.message} attempt=$reconnectAttempts" }
@@ -264,6 +273,7 @@ class NetworkManager(
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (authedWs === ws) authedWs = null
                 isConnected = false
                 handshakeDone = false
                 SafeLogger.w("NET_DIAG") { "onClosed: code=$code reason='$reason' intentional=$intentionallyClosed" }
@@ -301,18 +311,17 @@ class NetworkManager(
                 o.put("cid", cid); val out = o.toString()
                 val dropped = uplink.add(cid, out, o.optString("to").ifEmpty { null }, tag, persist)
                 if (dropped.isNotEmpty()) SafeLogger.i("UPLINK") { "overflow: вытеснено ${dropped.size} (FAILED — шаг 5)" }
-                val w = webSocket
-                if (w != null && isConnected) w.send(out)   // не подтвердят — повторим в onOpen
+                authedWs?.send(out)   // не вошли или не подтвердят — повторим после auth_ok
                 return
             }
         } catch (e: Exception) { SafeLogger.i("UPLINK") { "sendJson: ${e.javaClass.simpleName}" } }   // не молча
-        val ws = webSocket
-        if (ws != null && isConnected && ws.send(json)) return
+        if (authedWs?.send(json) == true) return
         val size = synchronized(outbox) {
             if (outbox.size >= OUTBOX_MAX) outbox.pollFirst()
             outbox.addLast(json); outbox.size
         }
         SafeLogger.i("OUTBOX") { "queued, size=$size" }
+        authedWs?.let { flushOutbox(it) }   // вошли, пока клали в очередь
     }
     // №63г: источник правды — messages. Сообщение видно в чате с часами, но в очереди его нет -> ставим снова.
     // nonce прежний: если оно всё-таки дошло раньше, получатель отсеет повтор (seenNonce).
@@ -407,6 +416,7 @@ class NetworkManager(
             netCallbackRegistered = false
         }
         intentionallyClosed = true
+        authedWs = null
         reconnectHandler.removeCallbacksAndMessages(null)
         webSocket?.cancel()
         webSocket = null
