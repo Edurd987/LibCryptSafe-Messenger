@@ -15,4 +15,7 @@ data class MessageEntity(
     val nonce: String? = null,    // свои сообщения: nonce для ACK (переживает перезапуск); у входящих/старых — null
     // №45b: получено, пока отправитель НЕ был в контактах («запрос»). Снимается при добавлении в контакты.
     @ColumnInfo(defaultValue = "0") val fromStranger: Boolean = false
-)
+) {
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "MessageEntity(id=$id, isOwn=$isOwn, status=$status)"
+}

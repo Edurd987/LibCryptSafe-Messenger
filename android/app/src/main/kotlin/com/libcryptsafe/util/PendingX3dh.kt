@@ -10,7 +10,10 @@ package com.libcryptsafe.util
  * пришедшее, пока сессия строится, забирает more(); повторный ответ во время сборки игнорируется.
  */
 class PendingX3dh(private val retryMs: Long = 30_000L, private val now: () -> Long = { System.currentTimeMillis() }) {
-    data class Item(val text: String, val tag: String?)
+    data class Item(val text: String, val tag: String?) {
+        // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+        override fun toString() = "Item(tag=$tag)"
+    }
     private class Slot { val q = ArrayDeque<Item>(); var requestedAt: Long? = null; var establishing = false }
     private val slots = HashMap<String, Slot>()
 

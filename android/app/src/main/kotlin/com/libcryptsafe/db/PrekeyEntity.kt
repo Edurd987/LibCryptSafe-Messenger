@@ -20,6 +20,9 @@ data class PrekeyEntity(
     val signature: ByteArray?,    // только SPK (подпись 103-байтного объекта)
     val timestamp: Long           // для SPK: часть объекта подписи
 ) {
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "PrekeyEntity(id=$id, keyType=$keyType, keyId=$keyId)"
+
     // Room требует equals/hashCode для ByteArray-полей
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

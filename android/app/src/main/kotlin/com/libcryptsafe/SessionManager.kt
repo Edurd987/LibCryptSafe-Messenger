@@ -97,7 +97,10 @@ object SessionManager {
     // ── РОЛЬ БОБА: обработать первое сообщение -> расшифровать ──
     // Возвращает расшифрованный текст или null. Удаляет OPK_priv ПОСЛЕ успеха.
     // Результат приёма: текст + peerId, вычисленный КРИПТОГРАФИЧЕСКИ из ik_sign_a
-    data class DecryptedMessage(val content: ByteArray?, val peerId: String)
+    data class DecryptedMessage(val content: ByteArray?, val peerId: String) {
+        // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+        override fun toString() = "DecryptedMessage(peerId=$peerId)"
+    }
 
     // plan: по (peerId, текст) возвращает запись текста, она выполнится в ОДНОЙ транзакции с ключами (№63в, 7б).
     suspend fun handleInitialMessage(context: Context, msg: JSONObject,

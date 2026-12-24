@@ -14,6 +14,9 @@ data class SessionEntity(
     val kAuth: ByteArray,             // ключ аутентификации (из X3DH)
     val createdAt: Long               // когда установлена (отладка/будущая ротация)
 ) {
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "SessionEntity(peerId=$peerId, createdAt=$createdAt)"
+
     // Room требует equals/hashCode для ByteArray-полей
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

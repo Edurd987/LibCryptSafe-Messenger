@@ -25,4 +25,6 @@ data class MediaEntity(
     // shred. id стабилен весь жизненный цикл записи — единственно верный ключ.
     override fun equals(other: Any?): Boolean = other is MediaEntity && other.id == id
     override fun hashCode(): Int = id.hashCode()
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "MediaEntity(id=$id, mediaKind=$mediaKind)"
 }

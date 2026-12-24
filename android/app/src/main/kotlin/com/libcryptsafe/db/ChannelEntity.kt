@@ -17,4 +17,6 @@ data class ChannelEntity(
         return channelId == other.channelId
     }
     override fun hashCode(): Int = channelId.hashCode()
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "ChannelEntity(channelId=$channelId, isOwned=$isOwned)"
 }

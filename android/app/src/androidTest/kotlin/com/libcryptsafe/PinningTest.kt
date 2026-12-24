@@ -68,15 +68,32 @@ class PinningTest {
         assertTrue("ожидали запрет CLEARTEXT, получено: $e", e is java.net.UnknownServiceException && e.message!!.contains("CLEARTEXT"))
     }
 
+    // Имя чужое, адрес подставной (192.0.2.1 — учебный, никуда не ведёт): DNS и чужой сайт тесту не нужны.
+    // Если запрет HTTP сломается, будет сетевая ошибка вместо CLEARTEXT — тест покраснеет.
     @Test fun cleartext_blocked_for_any_host() {
-        val e = cleartext("http://example.com/")
+        val noDns = object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByName("192.0.2.1"))
+        }
+        val e = try {
+            com.libcryptsafe.util.PinnedHttp.client.newBuilder().dns(noDns).build()
+                .newCall(okhttp3.Request.Builder().url("http://example.com/").build()).execute().close(); null
+        } catch (e: Throwable) { e }
         assertTrue("ожидали запрет CLEARTEXT, получено: $e", e is java.net.UnknownServiceException && e.message!!.contains("CLEARTEXT"))
     }
 
     // Плохие сертификаты (badssl.com): клиент приложения обязан отвергнуть каждый.
-    private fun appGet(url: String): Throwable? = try {
-        com.libcryptsafe.util.PinnedHttp.client.newCall(okhttp3.Request.Builder().url(url).build()).execute().close(); null
-    } catch (e: Throwable) { e }
+    // Повторяем ТОЛЬКО «имя не найдено» (сеть эмулятора). Ответ про сертификат возвращаем сразу, его повтор не скрывает.
+    private fun appGet(url: String): Throwable? {
+        var e: Throwable? = null
+        repeat(4) {
+            e = try {
+                com.libcryptsafe.util.PinnedHttp.client.newCall(okhttp3.Request.Builder().url(url).build()).execute().close(); null
+            } catch (t: Throwable) { t }
+            if (e !is java.net.UnknownHostException) return e
+            Thread.sleep(2_000)
+        }
+        return e
+    }
 
     @Test fun badssl_valid_control() =
         assertNull("контроль: сайт с правильным сертификатом должен открываться", appGet("https://badssl.com/"))

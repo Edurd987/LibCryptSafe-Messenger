@@ -49,7 +49,10 @@ data class Channel(
     val title: String,           // локальное имя (не на relay)
     val isOwned: Boolean,        // я создатель (есть privKey) или подписчик?
     val privKey: ByteArray? = null   // только у владельца, хранится в SQLCipher
-)
+) {
+    // №71: ключи и текст в toString() не печатаем — объект может попасть в лог или ошибку.
+    override fun toString() = "Channel(channelId=$channelId, isOwned=$isOwned)"
+}
 
 // Пост канала: подписан владельцем, проверяется читателем.
 data class Post(
