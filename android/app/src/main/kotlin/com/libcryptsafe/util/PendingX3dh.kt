@@ -17,7 +17,8 @@ class PendingX3dh(private val retryMs: Long = 30_000L, private val now: () -> Lo
     /** Положить сообщение. true — нужно отправить prekeys_request. */
     @Synchronized fun stash(target: String, text: String, tag: String?): Boolean {
         val s = slots.getOrPut(target) { Slot() }
-        s.q.addLast(Item(text, tag))
+        // №63г: восстановление зовётся при каждом подключении — то же сообщение второй раз не кладём.
+        if (tag == null || s.q.none { it.tag == tag }) s.q.addLast(Item(text, tag))
         if (s.establishing) return false                       // сессия строится — more() заберёт
         val t = now()
         val r = s.requestedAt

@@ -41,4 +41,11 @@ class PendingX3dhTest {
         assertTrue(p.stash("A", "a", "na")); assertTrue(p.stash("B", "b", "nb"))
         assertEquals(listOf(Item("b", "nb")), p.begin("B")); assertEquals(listOf(Item("a", "na")), p.begin("A"))
     }
+
+    // №63г: восстановление при каждом переподключении не должно плодить копии.
+    @org.junit.Test fun same_tag_is_not_queued_twice() {
+        val p = com.libcryptsafe.util.PendingX3dh(now = { 0L })
+        p.stash("T", "a", "n1"); p.stash("T", "a", "n1"); p.stash("T", "b", "n2")
+        org.junit.Assert.assertEquals(listOf("n1", "n2"), p.begin("T").map { it.tag })
+    }
 }

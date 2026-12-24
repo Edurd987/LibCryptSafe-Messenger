@@ -23,7 +23,8 @@ object SessionManager {
     // Проверяет подпись SPK ключом ik_sign Боба (MITM-защита) — иначе отказ.
     suspend fun buildInitialMessage(
         context: Context, recipientId: String,
-        peerBundle: JSONObject, plaintext: ByteArray
+        peerBundle: JSONObject, plaintext: ByteArray,
+        save: (suspend (SessionEntity, JSONObject) -> Unit)? = null   // №63г: сохранить сессию ВМЕСТЕ с конвертом
     ): JSONObject? {
         val dao = AppDatabase.getInstance(context).prekeyDao()
 
@@ -74,12 +75,8 @@ object SessionManager {
         val authSig = KeyStoreManager.signData(
             "LCS-X3DH-v1|${b64(myIkDhPub)}|${b64(ekPub)}|$recipientId".toByteArray(Charsets.UTF_8))
 
-        // сохраняем сессию под recipientId (stableId Боба из контактов)
-        AppDatabase.getInstance(context).sessionDao().upsert(
-            SessionEntity(recipientId, kEnc, kAuth, System.currentTimeMillis()))
-
         // собираем пакет по Развилке 5.3
-        return JSONObject().apply {
+        val packet = JSONObject().apply {
             put("type", "INITIAL_HANDSHAKE")   // Слой 1
             put("to", recipientId)
             // Слой 2 — X3DH-заголовок (открытый)
@@ -91,6 +88,10 @@ object SessionManager {
             // Слой 3 — payload (зашифрован)
             put("cipher", b64(cipher))
         }
+        // Сессия под recipientId (stableId Боба из контактов) — ПОСЛЕ сборки пакета: сбой выше её не оставит.
+        val session = SessionEntity(recipientId, kEnc, kAuth, System.currentTimeMillis())
+        if (save != null) save(session, packet) else AppDatabase.getInstance(context).sessionDao().upsert(session)
+        return packet
     }
 
     // ── РОЛЬ БОБА: обработать первое сообщение -> расшифровать ──

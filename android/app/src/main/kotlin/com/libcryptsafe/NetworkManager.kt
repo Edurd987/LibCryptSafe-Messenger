@@ -69,6 +69,7 @@ class NetworkManager(
                 // №38: свой legacy-ключ 'pubkey' больше НЕ шлём (relay его не рассылает; X3DH - через prekeys).
                 flushOutbox(ws)   // после регистрации — накопленное офлайн
                 resendUnacked(ws) // неподтверждённые relay'ем (мёртвый сокет до обнаружения)
+                recoverUnsent()   // №63г: зависшие PENDING, которых нет в очереди
                 // X3DH: публикуем связку prekeys (публичные части)
                 scope.launch {
                     try {
@@ -101,25 +102,31 @@ class NetworkManager(
                             handler.onSystemMessage("у $targetId нет ключей на relay")
                             return
                         }
-                        scope.launch {
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {   // очередь на диске: Room не для главного потока
                             try {
                                 var rest = batch
                                 // сессия уже есть (гонка с параллельным запросом) -> второй X3DH НЕ строим, всё обычным путём
                                 if (com.libcryptsafe.db.AppDatabase.getInstance(appContext).sessionDao().getSession(targetId) == null) {
                                 val first = batch.first(); rest = batch.drop(1)
+                                // №63г: сессия и конверт — одной транзакцией; умер процесс -> конверт поднимет restore().
+                                val cid = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                                var out = ""
                                 val initJson = SessionManager.buildInitialMessage(
-                                    appContext, targetId, json, chatInner(first).toByteArray(Charsets.UTF_8))
+                                    appContext, targetId, json, chatInner(first).toByteArray(Charsets.UTF_8)) { session, packet ->
+                                    val payloadB64 = Base64.encodeToString(
+                                        packet.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                                    out = JSONObject().put("type", "msg").put("to", targetId)
+                                        .put("payload", payloadB64).put("cid", cid).toString()
+                                    X3dhOutCommit.commit(com.libcryptsafe.db.AppDatabase.getInstance(appContext), session) {
+                                        com.libcryptsafe.db.OutboxPendingEntity(cid, out, targetId, first.tag, System.currentTimeMillis(), 0)
+                                    }
+                                }
                                 if (initJson == null) {
                                     pendingX3dh.abort(targetId)
                                     handler.onSystemMessage("не удалось собрать (подпись?)")
                                     return@launch
                                 }
-                                val payloadB64 = Base64.encodeToString(
-                                    initJson.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-                                val envelope = JSONObject().apply {
-                                    put("type", "msg"); put("to", targetId); put("payload", payloadB64)
-                                }.toString()
-                                sendJson(envelope, first.tag)
+                                sendJson(out, first.tag, persist = true)   // тот же cid: строка на диске уже есть, вставка её не меняет
                                 SafeLogger.d("X3DH_SEND") { "первое сообщение отправлено -> $targetId" }
                                 handler.onSystemMessage("✓ отправлено (X3DH) $targetId")
                                 }
@@ -307,6 +314,23 @@ class NetworkManager(
         }
         SafeLogger.i("OUTBOX") { "queued, size=$size" }
     }
+    // №63г: источник правды — messages. Сообщение видно в чате с часами, но в очереди его нет -> ставим снова.
+    // nonce прежний: если оно всё-таки дошло раньше, получатель отсеет повтор (seenNonce).
+    private fun recoverUnsent() {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val db = com.libcryptsafe.db.AppDatabase.getInstance(appContext)
+                val list = db.messageDao().unsentOwn(System.currentTimeMillis() - 72L * 3600_000)   // тот же срок, что у UplinkQueue
+                if (list.isNotEmpty()) SafeLogger.i("RECOVER") { "unsent ${list.size}" }
+                for (m in list) {
+                    if (db.sessionDao().getSession(m.peerId) != null)
+                        sendInSession(m.peerId, com.libcryptsafe.util.PendingX3dh.Item(m.text, m.nonce))
+                    else if (stashPending(m.peerId, m.text, m.nonce))
+                        sendJson(JSONObject().put("type", "prekeys_request").put("targetId", m.peerId).toString())
+                }
+            } catch (e: Exception) { SafeLogger.w("RECOVER") { "не удалось: ${e.javaClass.simpleName}" } }   // повтор при следующем onOpen
+        }
+    }
     private fun resendUnacked(ws: WebSocket) {
         // onOpen = фоновый поток OkHttp: здесь Room разрешён. restore — один раз; упал -> повтор при следующем onOpen.
         if (!uplinkRestored) try { uplink.restore(); uplinkRestored = true }
@@ -349,7 +373,7 @@ class NetworkManager(
         val pkt = SessionManager.encryptMessage(appContext, targetId, inner)
         if (pkt == null) { SafeLogger.e("X3DH_SEND") { "очередь: шифрование не удалось" }; return }
         val payloadB64 = Base64.encodeToString(pkt.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        sendJson(JSONObject().apply { put("type", "msg"); put("to", targetId); put("payload", payloadB64) }.toString(), item.tag)
+        sendJson(JSONObject().apply { put("type", "msg"); put("to", targetId); put("payload", payloadB64) }.toString(), item.tag, persist = true)
         SafeLogger.d("X3DH_SEND") { "из очереди в сессии -> $targetId" }
     }
 

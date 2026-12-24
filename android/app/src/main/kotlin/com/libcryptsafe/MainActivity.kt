@@ -150,6 +150,7 @@ class MainActivity : AppCompatActivity(), MessengerEventHandler, GameCallback {
             val rows = db.messageDao().markRelayAcceptedByNonce(peerId, tag)
             SafeLogger.d("RELAY_OK") { "nonce=${tag.take(8)} rows=$rows" }
             withContext(Dispatchers.Main) {
+                storedSeq++   // история могла читаться прямо сейчас — перечитает уже с ✓
                 nonceToViewMap[tag]?.let {
                     if (com.libcryptsafe.util.StatusMark.isPending(it.text.toString()))
                         it.text = bubbleText(it.text.toString(), true, "SENT")
@@ -2304,7 +2305,8 @@ class MainActivity : AppCompatActivity(), MessengerEventHandler, GameCallback {
             nonceToViewMap.clear()
             containerMessages.removeAllViews()   // очистить перед загрузкой диалога
             for (m in history) {
-                addMessage(m.text, m.isOwn, persist = false, peerId = peer, status = m.status, msgId = m.id)
+                // №63г: nonce обязателен — по нему ✓ и ✓✓ находят пузырь; без него после перезапуска часы висели до переоткрытия.
+                addMessage(m.text, m.isOwn, persist = false, peerId = peer, nonce = if (m.isOwn) m.nonce else null, status = m.status, msgId = m.id)
             }
             // МИНИ-S3: показать сохранённые в сейф фото этого диалога (PRIVATE).
             // Расшифровываем storage-ключом и рисуем ImageView в ленте. Эфемерные

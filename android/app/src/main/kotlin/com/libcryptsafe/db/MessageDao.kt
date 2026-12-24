@@ -42,6 +42,12 @@ interface MessageDao {
     @Query("UPDATE messages SET status = 'DELIVERED' WHERE peerId = :peerId AND nonce = :nonce AND isOwn = 1")
     suspend fun markDeliveredByNonce(peerId: String, nonce: String): Int
 
+    // №63г: свой текст, который завис: PENDING, но в очереди на диске его нет (процесс умер, пока ждали ключи).
+    // Медиа сюда не попадает: в messages оно не пишется.
+    @Query("SELECT * FROM messages WHERE isOwn = 1 AND status = 'PENDING' AND nonce IS NOT NULL AND timestamp >= :since " +
+           "AND nonce NOT IN (SELECT tag FROM outbox_pending WHERE tag IS NOT NULL) ORDER BY timestamp, id")
+    suspend fun unsentOwn(since: Long): List<MessageEntity>
+
     // Релей принял (relay_rcvd): ТОЛЬКО PENDING -> SENT. DELIVERED/NONE не трогаем — статус только вперёд.
     @Query("UPDATE messages SET status = 'SENT' WHERE peerId = :peerId AND nonce = :nonce AND isOwn = 1 AND status = 'PENDING'")
     suspend fun markRelayAcceptedByNonce(peerId: String, nonce: String): Int
